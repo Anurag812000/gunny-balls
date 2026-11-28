@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Exec=/bin/bash /home/vedant/JETSON_TRANSFER/scripts/start_vision_gui.sh
+Path=/home/vedant/JETSON_TRANSFER
+Hidden=false
+NoDisplay=false
+X-GNOME-Autostart-enabled=true
+Name[en_US]=Gunny Balls Vision
+Name=Gunny Balls Vision
+Comment=Start Live Camera Vision Pipeline on boot with HDMI GUI display
+Terminal=false
+Icon=camera-video

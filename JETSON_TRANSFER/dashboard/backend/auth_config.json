@@ -1,0 +1,9 @@
+{
+  "_comment": "Dashboard login. Change it with: .venv/bin/python -m app.auth set-login <username>",
+  "username": "janyu@admin",
+  "salt": "1a7c887c703a37ee4483207ac2109046",
+  "iterations": 200000,
+  "password_hash": "51c8521ea05f298ca0e249b55bda9ca0ab0a5b5508c196e4ab726475dd33178d",
+  "session_hours": 12,
+  "secret": "2d0ad21eea245b47c87c7b249c9c528cd872e86802751955f1d51a622f253f4a"
+}

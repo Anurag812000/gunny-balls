@@ -1,0 +1,13 @@
+[Unit]
+Description=Gunny Balls public link (Cloudflare tunnel)
+After=network-online.target gunny-dashboard.service
+Wants=network-online.target
+
+[Service]
+User=vedant
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --protocol http2 --url http://localhost:8000
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

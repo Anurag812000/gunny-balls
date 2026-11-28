@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Gunny keep screen on
+Exec=sh -c "sleep 5; xset s off s noblank -dpms; xscreensaver-command -exit"
+X-GNOME-Autostart-enabled=true

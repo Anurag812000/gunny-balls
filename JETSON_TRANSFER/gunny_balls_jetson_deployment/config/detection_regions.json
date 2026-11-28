@@ -1,0 +1,60 @@
+{
+  "version": "1.0",
+  "description": "Configurable post-inference detection filters for Gunny Balls vision system",
+  "reference_resolution": [1916, 1024],
+  "exclusion_zones": [
+    {
+      "name": "lower_right_machine_component",
+      "description": "Stationary motor mount / sensor bracket in the lower right corner",
+      "enabled": true,
+      "polygon": [
+        [1300, 600],
+        [1680, 600],
+        [1916, 750],
+        [1916, 1024],
+        [1300, 1024]
+      ]
+    },
+    {
+      "name": "lower_left_scraper_comb",
+      "description": "Fixed scraper comb / rake assembly on lower left edge",
+      "enabled": true,
+      "polygon": [
+        [0, 720],
+        [480, 720],
+        [480, 1024],
+        [0, 1024]
+      ]
+    }
+  ],
+  "valid_detection_roi": {
+    "name": "active_pelletizer_pan_surface",
+    "description": "Active rotating disc pan surface where gunny balls roll",
+    "enabled": true,
+    "polygon": [
+      [100, 60],
+      [1800, 60],
+      [1880, 650],
+      [1320, 720],
+      [500, 720],
+      [100, 660]
+    ]
+  },
+  "geometric_filters": {
+    "enabled": true,
+    "min_width_px": 35.0,
+    "max_width_px": 280.0,
+    "min_height_px": 30.0,
+    "max_height_px": 240.0,
+    "min_area_px": 1500.0,
+    "max_area_px": 45000.0,
+    "min_aspect_ratio": 0.60,
+    "max_aspect_ratio": 2.20
+  },
+  "temporal_filtering": {
+    "enabled": false,
+    "description": "Optional temporal filter to suppress persistent stationary detections",
+    "max_stationary_frames": 45,
+    "center_movement_thresh_px": 8.0
+  }
+}

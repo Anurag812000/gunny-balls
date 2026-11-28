@@ -1,0 +1,29 @@
+# ==============================================================================
+# GUNNY BALL VISION SYSTEM — JETSON DEPLOYMENT TRACKER CONFIGURATION
+# Production Clean View with ByteTrack for Jetson Nano + HIKROBOT Camera
+# ==============================================================================
+
+tracker_type: "bytetrack"
+
+# Association & Activation Thresholds (Calibrated for final_model.pt @ 960px)
+track_high_thresh: 0.25    # High-confidence threshold matching validated YOLO conf (0.25)
+track_low_thresh: 0.15     # Low-confidence threshold for second-stage association
+new_track_thresh: 0.25     # Minimum confidence required to initialize a new ball track
+match_thresh: 0.80         # IoU association cost threshold for Hungarian matching (0.8 = strict spatial match)
+fuse_score: true           # Fuse detection confidence into IoU matching distance
+
+# Temporal Persistence & Occlusion Handling (UNCHANGED)
+track_buffer: 20           # Memory buffer on Jetson Nano (~0.67s at 30 FPS)
+min_hits: 1                # Minimum hits before track publication
+
+# Display & Visualization Mode (PRODUCTION CLEAN VIEW)
+display_mode: "production" # "production" = Clean industrial view; "debug" = Overlays & diagnostics
+show_exclusion_zones: false # Keep exclusion filtering ACTIVE internally, but NEVER render polygons
+show_roi: false            # Keep ROI filtering ACTIVE internally, but NEVER render polygon
+show_trails: false         # Disable visible trajectory trails in production view
+use_single_box_color: true # Single uniform color for all tracked balls
+box_color: [0, 255, 0]     # Pure Green (BGR format)
+box_thickness: 2           # Bounding box border thickness
+
+# Performance / Hardware
+frame_rate: 30             # Expected nominal camera frame rate (FPS)

@@ -1,0 +1,16 @@
+[Unit]
+Description=Gunny Balls Master Service
+Documentation=file:///home/vedant/JETSON_TRANSFER/dashboard/README.md
+Requires=gunny-dashboard.service gunny-vision.service
+After=network-online.target gunny-dashboard.service gunny-vision.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/bin/true
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

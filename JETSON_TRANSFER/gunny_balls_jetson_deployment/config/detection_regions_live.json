@@ -1,0 +1,61 @@
+{
+  "version": "1.0",
+  "description": "Live HIKROBOT camera post-inference detection filters for Gunny Balls vision system (2448x2048 native resolution)",
+  "reference_resolution": [2448, 2048],
+  "exclusion_zones": [
+    {
+      "name": "lower_right_machine_component",
+      "description": "Stationary motor mount / sensor bracket on right edge of pan surface",
+      "enabled": true,
+      "polygon": [
+        [1610, 740],
+        [1890, 740],
+        [1890, 950],
+        [1610, 950]
+      ]
+    },
+    {
+      "name": "lower_left_scraper_comb",
+      "description": "Fixed scraper comb / rake assembly on lower left edge",
+      "enabled": true,
+      "polygon": [
+        [0, 1500],
+        [600, 1500],
+        [600, 2048],
+        [0, 2048]
+      ]
+    }
+  ],
+  "valid_detection_roi": {
+    "name": "active_pelletizer_pan_surface",
+    "description": "Active rotating disc pan surface where gunny balls roll (2448x2048 native)",
+    "enabled": true,
+    "polygon": [
+      [250, 80],
+      [2250, 80],
+      [2380, 1100],
+      [2150, 1950],
+      [1600, 2020],
+      [650, 2020],
+      [250, 1850],
+      [150, 1000]
+    ]
+  },
+  "geometric_filters": {
+    "enabled": true,
+    "min_width_px": 35.0,
+    "max_width_px": 380.0,
+    "min_height_px": 30.0,
+    "max_height_px": 350.0,
+    "min_area_px": 1500.0,
+    "max_area_px": 85000.0,
+    "min_aspect_ratio": 0.60,
+    "max_aspect_ratio": 2.20
+  },
+  "temporal_filtering": {
+    "enabled": false,
+    "description": "Optional temporal filter to suppress persistent stationary detections",
+    "max_stationary_frames": 45,
+    "center_movement_thresh_px": 8.0
+  }
+}

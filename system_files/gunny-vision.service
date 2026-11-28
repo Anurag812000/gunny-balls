@@ -1,0 +1,26 @@
+[Unit]
+Description=Gunny Balls Vision Inspection
+After=network-online.target gunny-dashboard.service
+Wants=network-online.target
+Requires=gunny-dashboard.service
+
+[Service]
+Type=simple
+User=vedant
+Group=vedant
+WorkingDirectory=/home/vedant/JETSON_TRANSFER
+
+Environment="DISPLAY=:0"
+Environment="XAUTHORITY=/home/vedant/.Xauthority"
+Environment="PYTHONUNBUFFERED=1"
+Environment="LD_LIBRARY_PATH=/home/vedant/yolo-env/lib/python3.10/site-packages/nvidia/cu12/lib:/usr/local/cuda/lib64:/opt/MVS/lib/aarch64"
+
+ExecStart=/home/vedant/yolo-env/bin/python -u /home/vedant/JETSON_TRANSFER/main.py --camera-ip 192.168.10.10 --exposure-us 35000 --gain-db 3.0 --conf 0.10 --iou 0.68 --imgsz 512 --plc-host 192.168.10.2 --plc-port 502 --plc-unit-id 1 --plc-register 0 --plc-value 1 --plc-enable-trigger --enable-telemetry --telemetry-port 9099 --max-reconnect-attempts 0
+
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

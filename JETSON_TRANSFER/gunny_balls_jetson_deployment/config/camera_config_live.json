@@ -1,0 +1,13 @@
+{
+  "backend": "mvs",
+  "serial_number": "DB1960724",
+  "camera_ip": "192.168.10.10",
+  "cti_path": "/opt/MVS/lib/aarch64/MvProducerGEV.cti",
+  "timeout_ms": 1000,
+  "exposure_us": 35000,
+  "gain": 0.0,
+  "packet_size": 1500,
+  "jumbo_frames": false,
+  "reconnect": true,
+  "display": true
+}

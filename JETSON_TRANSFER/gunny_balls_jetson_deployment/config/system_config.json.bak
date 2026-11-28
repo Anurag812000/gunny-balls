@@ -1,0 +1,98 @@
+{
+    "_metadata": {
+        "system_name": "Gunny Balls Real-Time Vision & PLC Inspection System",
+        "version": "1.0.0",
+        "target_platform": "NVIDIA Jetson Orin Nano / Nano (Linux aarch64)",
+        "description": "Central application runtime configuration with clear precedence rules: CLI args > system_config.json > legacy configs > hardcoded defaults"
+    },
+    "network": {
+        "jetson_ssh_target": "192.168.55.1",
+        "jetson_ssh_user": "vedant",
+        "jetson_camera_interface": "enP8p1s0",
+        "jetson_camera_ip": "192.168.10.20",
+        "jetson_camera_subnet": "255.255.255.0",
+        "hikrobot_camera_ip": "192.168.10.10",
+        "camera_network_notes": "192.168.55.1 is the Jetson USB device mode SSH endpoint. 192.168.10.20 is the camera-facing interface. Never bridge or cross-route camera and PLC subnets without network planning."
+    },
+    "camera": {
+        "backend": "mvs",
+        "serial_number": "DB1960724",
+        "camera_ip": "192.168.10.10",
+        "exposure_us": 45000,
+        "gain_db": 3.0,
+        "auto_exposure": false,
+        "auto_gain": false,
+        "timeout_ms": 1000,
+        "packet_size": 1500,
+        "jumbo_frames": false,
+        "reconnect": true,
+        "max_reconnect_attempts": 15,
+        "reconnect_delay_sec": 2.0,
+        "expected_fps": 23.1
+    },
+    "model": {
+        "model_path": "models/deployment_model/final_model.pt",
+        "root_model_fallback": "final_model.pt",
+        "conf_threshold": 0.1,
+        "iou_threshold": 0.68,
+        "imgsz": 512,
+        "device": "cuda:0",
+        "half_precision": false,
+        "use_roi_focus": true,
+        "gamma_correction": 0.85,
+        "classes": {
+            "0": "ball"
+        }
+    },
+    "spatial_filters": {
+        "filter_config_path": "config/detection_regions_live.json",
+        "pan_roi_enabled": true,
+        "exclusion_zones_enabled": true,
+        "geometric_filters_enabled": true
+    },
+    "tracker": {
+        "tracker_type": "bytetrack",
+        "track_high_thresh": 0.1,
+        "track_low_thresh": 0.06,
+        "new_track_thresh": 0.1,
+        "match_thresh": 0.8,
+        "track_buffer": 30,
+        "fuse_score": true,
+        "max_coast_frames": 3,
+        "forward_extrapolate_max_ms": 150.0
+    },
+    "quorum": {
+        "min_ball_count": 4,
+        "confirm_consecutive_frames": 3,
+        "min_ball_diameter_mm": 45.0
+    },
+    "plc": {
+        "mode": "modbus_tcp",
+        "host": "192.168.10.2",
+        "port": 502,
+        "unit_id": 1,
+        "register_address": 0,
+        "trigger_value": 1,
+        "protocol": "modbus_tcp",
+        "enable_real_writes": false,
+        "enable_plc_trigger": false,
+        "target_count": 4,
+        "min_diameter_mm": 45.0,
+        "confirm_frames": 3,
+        "rearm_frames": 3,
+        "rearm_threshold": 4,
+        "update_rate_hz": 10.0,
+        "heartbeat_interval_sec": 1.0,
+        "max_result_age_ms": 250.0,
+        "timeout_sec": 3.0,
+        "reconnect_delay_sec": 3.0,
+        "data_contract_version": "1.0.0",
+        "notes": "Siemens S7-1200 Modbus TCP Trigger: writes binary level value 1 (ON) to holding register address 0 (Unit ID 1) when 5 or more balls strictly larger than 40 mm are detected, and 0 (OFF) when the condition is not satisfied. Tracks last written state to prevent redundant network writes."
+    },
+    "logging": {
+        "level": "INFO",
+        "heartbeat_interval_sec": 5.0,
+        "log_to_file": false,
+        "log_file_path": "reports/live_inspection.log"
+    }
+}

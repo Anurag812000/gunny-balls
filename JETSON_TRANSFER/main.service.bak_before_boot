@@ -1,0 +1,55 @@
+[Unit]
+Description=Gunny Balls Real-Time Vision System (Autonomous Headless Production Service)
+Documentation=file:///home/vedant/JETSON_TRANSFER/SERVICE_SETUP.md
+# network-online.target does NOT guarantee that the GigE camera (192.168.10.10) or the PLC
+# (192.168.10.2) are reachable: main.py keeps retrying the camera (--max-reconnect-attempts 0)
+# and the PLC writer reconnects on its own, both at application level.
+After=network.target network-online.target time-sync.target gunny-dashboard.service
+Wants=network-online.target gunny-dashboard.service
+# Mutual exclusion with GUI mode: when the desktop autostart entry is installed
+# (bash gunny_system.sh enable-gui), the physical-monitor launcher owns the camera and this
+# headless instance is never started (systemd logs "condition check ... skipped").
+ConditionPathExists=!/home/vedant/.config/autostart/gunny-balls-vision.desktop
+# Never stop retrying after repeated failures (RestartSec spaces the attempts)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Non-root Jetson user matching confirmed working environment
+User=vedant
+Group=vedant
+
+# Canonical project working directory on Jetson
+WorkingDirectory=/home/vedant/JETSON_TRANSFER
+
+# Runtime environment configuration
+Environment="PYTHONUNBUFFERED=1"
+Environment="PATH=/home/vedant/yolo-env/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="LD_LIBRARY_PATH=/usr/local/cuda/lib64:/opt/MVS/lib/aarch64"
+# Set by the MVS installer in /etc/profile.d for login shells; systemd does not read profile.d
+Environment="MVCAM_COMMON_RUNENV=/opt/MVS/lib"
+
+# Production execution command: autonomous headless execution with active PLC trigger (writes disabled for commissioning safety) and telemetry
+# PLC writes stay DRY-RUN: no --plc-enable-writes here and plc.enable_real_writes=false in system_config.json.
+# Camera: retried without limit while the process stays up (model loaded once); a connected camera that
+# stops delivering frames for 30 s makes the process exit non-zero so systemd restarts it.
+# NOTE: For physical HDMI monitor display, launch via desktop session (gunny-balls-vision.desktop) and ensure main.service is stopped.
+ExecStart=/home/vedant/yolo-env/bin/python -u /home/vedant/JETSON_TRANSFER/main.py --camera-ip 192.168.10.10 --exposure-us 35000 --gain-db 3.0 --conf 0.10 --iou 0.68 --imgsz 512 --plc-host 192.168.10.2 --plc-port 502 --plc-unit-id 1 --plc-register 0 --plc-value 1 --plc-enable-trigger --enable-telemetry --telemetry-port 9099 --max-reconnect-attempts 0 --camera-stall-timeout 30 --no-display
+
+# Clean shutdown configuration: SIGINT -> KeyboardInterrupt -> camera release, PLC safe state 0, lock release
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+# Automatic fault recovery: restart after a crash, a lost camera, or a controlled restart (exit 75).
+# A clean exit 0 (systemctl stop, or another vision instance already holds the lock) is not restarted,
+# so the service never fights a running GUI instance.
+Restart=on-failure
+RestartSec=10
+
+# Logging to systemd journal (journalctl -u main.service -f)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=gunny_balls_vision
+
+[Install]
+WantedBy=multi-user.target

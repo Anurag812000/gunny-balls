@@ -1,0 +1,565 @@
+"""
+FastAPI Backend Application for Gunny Balls Jetson Inspection Dashboard.
+IPC-Integrated Telemetry Service (Phase 14).
+"""
+
+from __future__ import annotations
+
+import os
+import asyncio
+import logging
+import time
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.staticfiles import StaticFiles
+
+from .ipc import TelemetryState, get_ipc_consumer, get_settings_control_client
+from .mock_data import MOCK_SETTINGS
+from .schemas import (
+    HealthResponseSchema,
+    IPCDiagnosticSchema,
+    InspectionSettingsSchema,
+    SettingsUpdateRequest,
+    SettingsUpdateResponseSchema,
+    TelemetryResponseSchema,
+)
+
+# Configure application logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] [GunnyBall.Backend]: %(message)s",
+)
+logger = logging.getLogger("GunnyBall.Backend")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifecycle manager ensuring local IPC consumer starts and stops cleanly."""
+    consumer = get_ipc_consumer()
+    consumer.start()
+    logger.info("IPC consumer started on backend application startup.")
+    try:
+        yield
+    finally:
+        consumer.stop()
+        logger.info("IPC consumer stopped on backend application shutdown.")
+
+
+app = FastAPI(
+    title="Gunny Balls Vision & PLC Dashboard Backend",
+    version="1.1.0",
+    description="FastAPI telemetry and control interface with local IPC ingestion for NVIDIA Jetson Live Inspection System.",
+    lifespan=lifespan,
+)
+
+# =============================================================================
+# CORS Configuration (Restricted Narrow Origin Policy — No Wildcards)
+# =============================================================================
+
+DEFAULT_ALLOWED_ORIGINS = [
+    # Local loopback access on Jetson / local development
+    "http://localhost:8000",
+    "http://localhost:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:8000",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:3000",
+    # Documented Jetson camera interface (192.168.10.20) and operator stations
+    "http://192.168.10.20:8000",
+    "http://192.168.10.20:5173",
+    "http://192.168.10.30:8000",
+    "http://192.168.10.30:5173",
+    # Jetson USB device mode interface (192.168.55.1)
+    "http://192.168.55.1:8000",
+    "http://192.168.55.1:5173",
+]
+
+
+def get_allowed_origins() -> list[str]:
+    """
+    Retrieve narrow allowed CORS origins from documented deployment defaults
+    and optional environment variable override (DASHBOARD_ALLOWED_ORIGINS).
+    Zero wildcards permitted.
+    """
+    origins = list(DEFAULT_ALLOWED_ORIGINS)
+    env_origins = os.environ.get("DASHBOARD_ALLOWED_ORIGINS")
+    if env_origins:
+        for orig in env_origins.split(","):
+            cleaned = orig.strip()
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+    return origins
+
+
+# Configure CORS restricted strictly to documented deployment origins
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_allowed_origins(),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+
+# =============================================================================
+# REST Endpoints
+# =============================================================================
+
+@app.get("/api/health", response_model=HealthResponseSchema, tags=["Health"])
+async def get_health() -> HealthResponseSchema:
+    """
+    Honest system and connection health check endpoint reflecting real-time
+    IPC telemetry ingestion and hardware component reachability.
+    """
+    consumer = get_ipc_consumer()
+    state, telemetry = consumer.get_telemetry()
+
+    if state == TelemetryState.LIVE and telemetry is not None:
+        # Never label recorded fallback or synthetic simulation as live GigE
+        is_live_gige = (telemetry.input_source == "HIKROBOT_GIGE" and not telemetry.is_simulation)
+        if is_live_gige:
+            mode = "LIVE_INTEGRATED"
+        elif telemetry.input_source == "SIMULATION_VIDEO_FALLBACK":
+            mode = "SIMULATION_FALLBACK"
+        else:
+            mode = "IPC_SYNTHETIC"
+        health_status = "healthy"
+        vision_engine_connected = True
+        plc_connected = telemetry.plc.connected and not telemetry.plc.simulation_mode
+        camera_connected = is_live_gige and (telemetry.metrics.camera_fps > 0.0)
+    elif state == TelemetryState.DATA_STALE:
+        mode = "DATA_STALE"
+        health_status = "degraded"
+        vision_engine_connected = False
+        plc_connected = False
+        camera_connected = False
+    elif state == TelemetryState.VISION_OFFLINE:
+        mode = "VISION_OFFLINE"
+        health_status = "offline"
+        vision_engine_connected = False
+        plc_connected = False
+        camera_connected = False
+    else:  # WAITING_FOR_DATA
+        mode = "WAITING_FOR_DATA"
+        health_status = "degraded"
+        vision_engine_connected = False
+        plc_connected = False
+        camera_connected = False
+
+    return HealthResponseSchema(
+        status=health_status,
+        timestamp=time.time(),
+        service="gunny-balls-dashboard-backend",
+        version="1.1.0",
+        mode=mode,
+        vision_engine_connected=vision_engine_connected,
+        plc_connected=plc_connected,
+        camera_connected=camera_connected,
+    )
+
+
+@app.get("/api/telemetry", response_model=TelemetryResponseSchema, tags=["Telemetry"])
+async def get_telemetry() -> TelemetryResponseSchema:
+    """
+    Fetch current snapshot of inspection telemetry from IPC-fed cache.
+    Returns 503 if no IPC message has arrived yet.
+    """
+    consumer = get_ipc_consumer()
+    state, telemetry = consumer.get_telemetry()
+
+    if state == TelemetryState.WAITING_FOR_DATA or telemetry is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "status": "WAITING_FOR_DATA",
+                "message": "Waiting for telemetry from vision IPC publisher. No data received yet.",
+                "vision_connected": False,
+            },
+        )
+
+    return telemetry
+
+
+@app.get("/api/telemetry/status", response_model=IPCDiagnosticSchema, tags=["Telemetry"])
+async def get_telemetry_status() -> IPCDiagnosticSchema:
+    """Diagnostic endpoint reporting IPC listener metrics, packet counters, and staleness."""
+    consumer = get_ipc_consumer()
+    return IPCDiagnosticSchema(**consumer.get_diagnostics())
+
+
+def _find_system_config_path() -> Optional[Path]:
+    env_cfg = os.environ.get("GUNNY_CONFIG_PATH")
+    if env_cfg and os.path.isfile(env_cfg):
+        return Path(env_cfg)
+    base = Path(__file__).resolve().parent.parent.parent
+    cands = [
+        base / "gunny_balls_jetson_deployment" / "config" / "system_config.json",
+        base.parent / "gunny_balls_jetson_deployment" / "config" / "system_config.json",
+    ]
+    for c in cands:
+        if c.is_file():
+            return c
+    return None
+
+
+def _persist_settings_to_config(confirmed: Dict[str, Any]) -> None:
+    """Safely persist confirmed runtime settings to central system_config.json."""
+    import json
+    cfg_path = _find_system_config_path()
+    if not cfg_path or not cfg_path.is_file():
+        return
+    try:
+        with open(cfg_path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if "exposure_us" in confirmed and "camera" in data:
+            data["camera"]["exposure_us"] = int(confirmed["exposure_us"])
+        if "gain_db" in confirmed and "camera" in data:
+            data["camera"]["gain_db"] = float(confirmed["gain_db"])
+        if "conf_threshold" in confirmed and "model" in data:
+            data["model"]["conf_threshold"] = float(confirmed["conf_threshold"])
+        if "iou_threshold" in confirmed and "model" in data:
+            data["model"]["iou_threshold"] = float(confirmed["iou_threshold"])
+        if "imgsz" in confirmed and "model" in data:
+            data["model"]["imgsz"] = int(confirmed["imgsz"])
+        if "min_diameter_mm" in confirmed:
+            val = float(confirmed["min_diameter_mm"])
+            if "plc" in data:
+                data["plc"]["min_diameter_mm"] = val
+            if "quorum" in data:
+                data["quorum"]["min_ball_diameter_mm"] = val
+        if "required_balls" in confirmed:
+            b_cnt = int(confirmed["required_balls"])
+            if "plc" in data:
+                data["plc"]["target_count"] = b_cnt
+            if "quorum" in data:
+                data["quorum"]["min_ball_count"] = b_cnt
+
+        tmp_out = str(cfg_path) + ".tmp"
+        with open(tmp_out, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+        os.replace(tmp_out, cfg_path)
+        logger.info(f"Persisted confirmed settings to {cfg_path}")
+    except Exception as exc:
+        logger.warning(f"Could not persist settings to config: {exc}")
+
+
+@app.get("/api/settings", response_model=InspectionSettingsSchema, tags=["Settings"])
+async def get_settings() -> InspectionSettingsSchema:
+    """
+    Retrieve active baseline inspection thresholds and hardware parameters.
+    Synchronizes live settings from the active vision process when available.
+    """
+    client = get_settings_control_client()
+    live = client.get_live_settings(timeout_sec=0.5)
+    if live and live.get("status") == "success" and "settings" in live:
+        s = live["settings"]
+        if "exposure_us" in s:
+            MOCK_SETTINGS.exposure_us = int(s["exposure_us"])
+        if "gain_db" in s:
+            MOCK_SETTINGS.gain_db = float(s["gain_db"])
+        if "conf_threshold" in s:
+            MOCK_SETTINGS.conf_threshold = float(s["conf_threshold"])
+        if "iou_threshold" in s:
+            MOCK_SETTINGS.iou_threshold = float(s["iou_threshold"])
+        if "min_diameter_mm" in s:
+            MOCK_SETTINGS.min_diameter_mm = float(s["min_diameter_mm"])
+        if "required_balls" in s:
+            MOCK_SETTINGS.required_balls = int(s["required_balls"])
+        if "imgsz" in s:
+            MOCK_SETTINGS.imgsz = int(s["imgsz"])
+        MOCK_SETTINGS.hardware_connected = bool(s.get("hardware_connected", False))
+        MOCK_SETTINGS.camera_readback_us = float(s.get("exposure_us", MOCK_SETTINGS.exposure_us))
+        MOCK_SETTINGS.camera_readback_verified = bool(s.get("exposure_verified", MOCK_SETTINGS.hardware_connected))
+        MOCK_SETTINGS.runtime_mode = "LIVE_INTEGRATED" if MOCK_SETTINGS.hardware_connected else "MOCK_PROTOTYPE"
+
+    return MOCK_SETTINGS
+
+
+@app.patch("/api/settings", response_model=SettingsUpdateResponseSchema, tags=["Settings"])
+async def patch_settings(request: SettingsUpdateRequest) -> Dict[str, Any]:
+    """
+    Update inspection thresholds live on active camera and vision pipeline.
+    Validates numeric parameters, applies live updates without creating a secondary
+    camera connection, performs camera exposure readback verification, and returns
+    structured observable confirmation distinguishing requested, confirmed, and restart-required states.
+    """
+    changes = request.model_dump(exclude_unset=True)
+    changes.pop("operator_confirmed", None)
+
+    if not changes:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "status": "error",
+                "code": "EMPTY_UPDATE",
+                "message": "No valid settings parameters provided in request.",
+                "requested": {},
+                "confirmed": {},
+                "restart_required": False,
+                "hardware_connected": False,
+            },
+        )
+
+    logger.info(f"Settings mutation requested: {changes}")
+
+    # Transmit mutation to active vision pipeline via local control channel
+    client = get_settings_control_client()
+    live_result = client.send_settings_update(changes, timeout_sec=1.5)
+
+    if live_result is not None:
+        if live_result.get("status") == "error" or live_result.get("errors"):
+            err_msg = live_result.get("errors", ["Failed to apply settings to hardware"])[0]
+            logger.error(f"Live settings mutation rejected by hardware pipeline: {err_msg}")
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "status": "error",
+                    "code": "HARDWARE_UPDATE_FAILED",
+                    "message": str(err_msg),
+                    "requested": changes,
+                    "confirmed": live_result.get("confirmed", {}),
+                    "readback": live_result.get("readback", {}),
+                    "restart_required": bool(live_result.get("restart_required", False)),
+                    "hardware_connected": bool(live_result.get("hardware_connected", True)),
+                },
+            )
+
+        confirmed = live_result.get("confirmed", {})
+        readback = live_result.get("readback", {})
+        restart_req = bool(live_result.get("restart_required", False))
+        hw_conn = bool(live_result.get("hardware_connected", False))
+
+        # Update cached settings
+        for k, v in confirmed.items():
+            if hasattr(MOCK_SETTINGS, k):
+                setattr(MOCK_SETTINGS, k, v)
+        if "exposure_us" in readback:
+            MOCK_SETTINGS.camera_readback_us = float(readback["exposure_us"])
+            MOCK_SETTINGS.camera_readback_verified = bool(readback.get("exposure_verified", True))
+        MOCK_SETTINGS.hardware_connected = hw_conn
+        MOCK_SETTINGS.runtime_mode = "LIVE_INTEGRATED" if hw_conn else "MOCK_PROTOTYPE"
+
+        # Persist to disk
+        _persist_settings_to_config(confirmed)
+
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={
+                "status": "applied",
+                "requested": changes,
+                "confirmed": confirmed,
+                "readback": readback,
+                "restart_required": restart_req,
+                "hardware_connected": hw_conn,
+                "message": live_result.get("message", "Settings successfully applied to active vision pipeline."),
+            },
+        )
+
+    # Pipeline is offline / mock development mode: apply safely to backend state
+    confirmed = {}
+    for k, v in changes.items():
+        if hasattr(MOCK_SETTINGS, k):
+            setattr(MOCK_SETTINGS, k, v)
+            confirmed[k] = v
+
+    restart_req = False
+    if "imgsz" in changes and changes["imgsz"] != 512:
+        restart_req = True
+
+    readback_val = float(confirmed.get("exposure_us", MOCK_SETTINGS.exposure_us))
+    MOCK_SETTINGS.camera_readback_us = readback_val
+    MOCK_SETTINGS.camera_readback_verified = False
+    MOCK_SETTINGS.hardware_connected = False
+    MOCK_SETTINGS.runtime_mode = "MOCK_PROTOTYPE"
+
+    _persist_settings_to_config(confirmed)
+
+    logger.info(f"Settings applied to backend mock cache (vision pipeline offline): {confirmed}")
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content={
+            "status": "applied",
+            "requested": changes,
+            "confirmed": confirmed,
+            "readback": {
+                "exposure_us": readback_val,
+                "exposure_verified": False,
+                "note": "Vision pipeline offline — value saved to backend cache and system_config.json",
+            },
+            "restart_required": restart_req,
+            "hardware_connected": False,
+            "message": "Settings updated in backend state (vision pipeline offline / mock mode).",
+        },
+    )
+
+
+# =============================================================================
+# Live Stream & Snapshot Endpoints (Zero Second Camera Connection)
+# =============================================================================
+
+def get_stream_frame_path() -> str:
+    """Return POSIX shared memory path (/dev/shm) or temp dir for frame streaming."""
+    env_path = os.environ.get("GUNNY_FRAME_PATH")
+    if env_path:
+        return env_path
+    if os.path.exists("/dev/shm") and os.path.isdir("/dev/shm"):
+        return "/dev/shm/gunny_balls_frame.jpg"
+    return os.path.join(tempfile.gettempdir(), "gunny_balls_frame.jpg")
+
+
+async def mjpeg_frame_generator():
+    """
+    Generator yielding multipart MJPEG chunks from the atomic shared memory frame
+    written by the running vision process.
+    Zero second camera connection: reuses existing annotated frames from memory.
+    """
+    frame_path = get_stream_frame_path()
+    while True:
+        try:
+            if os.path.isfile(frame_path):
+                stat = os.stat(frame_path)
+                # Ensure frame was updated recently (< 3.0 sec)
+                if time.time() - stat.st_mtime < 3.0:
+                    with open(frame_path, "rb") as f:
+                        frame_bytes = f.read()
+                    if frame_bytes:
+                        yield (
+                            b"--frame\r\n"
+                            b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n"
+                        )
+            await asyncio.sleep(0.05)  # ~20 FPS polling
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(0.1)
+
+
+@app.get("/api/stream", tags=["Stream"])
+async def stream_live_camera():
+    """
+    Live MJPEG camera feed streamed from shared memory (/dev/shm/gunny_balls_frame.jpg).
+    Annotated with real ball-detection bounding boxes and HUD from the vision loop.
+    Reuses existing camera connection with zero second connection.
+    """
+    return StreamingResponse(
+        mjpeg_frame_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
+
+
+@app.get("/api/frame.jpg", tags=["Stream"])
+async def get_live_frame():
+    """Single JPEG snapshot of the latest annotated inspection frame."""
+    frame_path = get_stream_frame_path()
+    if os.path.isfile(frame_path):
+        stat = os.stat(frame_path)
+        if time.time() - stat.st_mtime < 5.0:
+            with open(frame_path, "rb") as f:
+                content = f.read()
+            return Response(
+                content=content,
+                media_type="image/jpeg",
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="No live camera frame currently available in shared memory.",
+    )
+
+
+# =============================================================================
+# WebSocket Endpoint
+# =============================================================================
+
+@app.websocket("/ws/telemetry")
+async def websocket_telemetry(websocket: WebSocket) -> None:
+    """
+    Real-time telemetry stream pushing IPC-ingested frames at ~10 Hz.
+    Does NOT emit fake fallback mock data while waiting for publisher.
+    Stops cleanly when the client disconnects without leaking tasks.
+    """
+    await websocket.accept()
+    client_host = websocket.client.host if websocket.client else "unknown"
+    logger.info(f"WebSocket client connected from {client_host}")
+
+    consumer = get_ipc_consumer()
+
+    try:
+        while True:
+            state, telemetry = consumer.get_telemetry()
+
+            # When waiting for data, do NOT send fake data — wait for first packet
+            if state == TelemetryState.WAITING_FOR_DATA or telemetry is None:
+                await asyncio.sleep(0.10)
+                continue
+
+            # Push live or stale frame from IPC cache
+            await websocket.send_text(telemetry.model_dump_json())
+
+            # Nominal stream rate: 10 Hz (every 100 ms)
+            await asyncio.sleep(0.10)
+
+    except WebSocketDisconnect:
+        logger.info(f"WebSocket client disconnected cleanly from {client_host}")
+    except asyncio.CancelledError:
+        logger.info(f"WebSocket task cancelled for {client_host}")
+    except Exception as exc:
+        logger.error(f"WebSocket error on client {client_host}: {exc}", exc_info=True)
+    finally:
+        logger.debug(f"WebSocket connection closed for {client_host}")
+
+
+# =============================================================================
+# Static Frontend Distribution & SPA Fallback
+# =============================================================================
+
+class SPAStaticFiles(StaticFiles):
+    """
+    StaticFiles handler with Single Page Application (SPA) fallback.
+    Serves static assets directly; for unmatched non-API/non-asset routes,
+    falls back to index.html to support client-side routing.
+    """
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except (HTTPException, StarletteHTTPException) as ex:
+            req_path = scope.get("path", "")
+            # Preserve standard 404 for API, WebSocket, and static asset misses
+            if req_path.startswith(("/api", "/ws", "/assets")):
+                raise ex
+            if ex.status_code == 404:
+                return await super().get_response("index.html", scope)
+            raise
+
+
+# Dynamically resolve frontend dist directory relative to this file
+# Structure: dashboard/backend/app/main.py -> parent.parent.parent / "frontend" / "dist"
+DEFAULT_FRONTEND_DIST = (Path(__file__).resolve().parent.parent.parent / "frontend" / "dist").resolve()
+FRONTEND_DIST_DIR = Path(os.environ.get("FRONTEND_DIST_DIR", str(DEFAULT_FRONTEND_DIST))).resolve()
+
+if FRONTEND_DIST_DIR.is_dir() and (FRONTEND_DIST_DIR / "index.html").is_file():
+    app.mount(
+        "/",
+        SPAStaticFiles(directory=str(FRONTEND_DIST_DIR), html=True),
+        name="frontend",
+    )
+    logger.info(f"Mounted static frontend distribution from: {FRONTEND_DIST_DIR}")
+else:
+    logger.warning(
+        f"Frontend distribution directory not found at {FRONTEND_DIST_DIR}. "
+        "Frontend static serving disabled; API endpoints remain operational."
+    )
+

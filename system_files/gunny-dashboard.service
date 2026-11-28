@@ -1,0 +1,51 @@
+# =============================================================================
+# Gunny Balls Vision Inspection Dashboard — Systemd Service
+# =============================================================================
+# Target Platform: NVIDIA Jetson (User: vedant)
+# Project Location: /home/vedant/JETSON_TRANSFER/dashboard/backend
+# Service Role: Lightweight telemetry REST API, WebSocket server, and static UI on port 8000.
+# Network: listens on 0.0.0.0:8000 (operator access via http://192.168.10.20:8000).
+# Runs in both GUI and headless mode; it never opens the camera (video comes from the shared
+# frame /dev/shm/gunny_balls_frame.jpg, data from UDP telemetry 127.0.0.1:9099).
+# =============================================================================
+
+[Unit]
+Description=Gunny Balls Vision Inspection Dashboard Backend
+Documentation=file:///home/vedant/JETSON_TRANSFER/dashboard/README.md
+After=network.target network-online.target
+Wants=network-online.target
+# Never stop retrying after repeated failures (RestartSec spaces the attempts)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+
+# Run as confirmed non-root Jetson user
+User=vedant
+Group=vedant
+
+# Canonical dashboard backend directory on Jetson
+WorkingDirectory=/home/vedant/JETSON_TRANSFER/dashboard/backend
+
+# Environment configuration using dedicated backend virtual environment
+Environment="PYTHONUNBUFFERED=1"
+Environment="PATH=/home/vedant/JETSON_TRANSFER/dashboard/backend/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+
+# Service execution command: serves REST API, WebSocket, and prebuilt frontend on port 8000 (accessible via 192.168.10.20:8000)
+ExecStart=/home/vedant/JETSON_TRANSFER/dashboard/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log
+
+# Clean shutdown configuration
+KillSignal=SIGINT
+TimeoutStopSec=10
+
+# Automatic fault recovery
+Restart=always
+RestartSec=5
+
+# Logging to systemd journal (journalctl -u gunny-dashboard.service -f)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=gunny_dashboard
+
+[Install]
+WantedBy=multi-user.target
